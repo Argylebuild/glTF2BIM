@@ -241,6 +241,10 @@ namespace GLTF2BIM.GLTF {
 
         public uint OpenNode(string name, float[] matrix,
                              glTFExtension[] exts, glTFExtras extras) {
+            // geometry queued so far belongs to the node that is open now, not
+            // to the child opened here
+            AssignQueuedPrimitives();
+
             var idx = AppendNode(name, matrix, exts, extras);
             _gltf.Nodes.Open(idx);
             return idx;
@@ -286,6 +290,8 @@ namespace GLTF2BIM.GLTF {
 
         public uint OpenExistingNode(uint nodeIndex) {
             if (_gltf.Nodes.Contains(nodeIndex)) {
+                AssignQueuedPrimitives();
+
                 AppendNodeToScene(nodeIndex);
                 _gltf.Nodes.Open(nodeIndex);
                 return nodeIndex;
@@ -295,25 +301,30 @@ namespace GLTF2BIM.GLTF {
         }
 
         public void CloseNode() {
-            if (PeekNode() is glTFNode currentNode) {
-                if (_primQueue.Count > 0) {
+            AssignQueuedPrimitives();
+            _gltf.Nodes.Close();
+        }
 
-                    // searching for an already existent mesh
-                    int meshIdx = SearchMesh(_primQueue.ToList());
+        /// <summary>
+        /// Makes the queued primitives the mesh of the open node and empties the
+        /// queue. Runs when a node closes and also before a child node opens:
+        /// otherwise the first child to close took its parent's geometry, and
+        /// drew it at the child's offset. That moved the solids of every CAD
+        /// import that has both solids and loose lines, because the lines go
+        /// into child nodes. A node has one mesh, so add all of a node's
+        /// primitives before opening its children
+        /// </summary>
+        private void AssignQueuedPrimitives() {
+            if (_primQueue.Count == 0)
+                return;
 
-                    // if it aready exists reuse it, otherwise, create a new mesh
-                    meshIdx = (meshIdx >= 0) ? meshIdx : CreateMesh();
-
-                    // set the mesh on the active node
-                    currentNode.Mesh = (uint)meshIdx;
-                }
-
-                // and close the node
-                _gltf.Nodes.Close();
-
-                // clean queue
-                _primQueue.Clear();
+            if (GetActiveNode() is glTFNode openNode) {
+                // reuse an identical mesh if there is one
+                int meshIdx = SearchMesh(_primQueue.ToList());
+                openNode.Mesh = (uint)((meshIdx >= 0) ? meshIdx : CreateMesh());
             }
+
+            _primQueue.Clear();
         }
 
         private int SearchMesh(List<glTFMeshPrimitive> primitives)
